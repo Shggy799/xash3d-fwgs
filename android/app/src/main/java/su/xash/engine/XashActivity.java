@@ -4,13 +4,11 @@ import android.annotation.SuppressLint;
 import android.content.Intent;
 import android.content.pm.ActivityInfo;
 import android.content.res.AssetManager;
-import android.graphics.Matrix;
 import android.os.Build;
 import android.os.Bundle;
 import android.provider.Settings.Secure;
 import android.util.Log;
 import android.view.KeyEvent;
-import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowInsets;
@@ -73,7 +71,6 @@ public class XashActivity extends SDLActivity {
 			if (mFixedW > 0 && mFixedH > 0) {
 				try {
 					applyFixedSize();
-					installTouchScaling();
 				} catch (Throwable t) {
 					Log.e(TAG, "Failed to apply fixed surface size", t);
 				}
@@ -94,35 +91,6 @@ public class XashActivity extends SDLActivity {
 
 		mSurface.getHolder().setFixedSize(mFixedW, mFixedH);
 		mSurface.requestLayout();
-	}
-
-	@SuppressLint("ClickableViewAccessibility")
-	private void installTouchScaling() {
-		final View surface = mSurface;
-		if (!(surface instanceof View.OnTouchListener)) {
-			Log.w(TAG, "SDL surface is not a touch listener, touch scaling not installed");
-			return;
-		}
-
-		final View.OnTouchListener original = (View.OnTouchListener) surface;
-		final int bufW = mFixedW;
-		final int bufH = mFixedH;
-
-		surface.setOnTouchListener((v, event) -> {
-			int viewW = v.getWidth();
-			int viewH = v.getHeight();
-			if (viewW <= 0 || viewH <= 0)
-				return original.onTouch(v, event);
-
-			Matrix m = new Matrix();
-			m.setScale((float) bufW / viewW, (float) bufH / viewH);
-
-			MotionEvent copy = MotionEvent.obtain(event);
-			copy.transform(m);
-			boolean handled = original.onTouch(v, copy);
-			copy.recycle();
-			return handled;
-		});
 	}
 
 	private float[] getWindowInsets() {
