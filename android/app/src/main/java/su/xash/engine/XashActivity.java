@@ -9,6 +9,7 @@ import android.os.Bundle;
 import android.provider.Settings.Secure;
 import android.util.Log;
 import android.view.KeyEvent;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowInsets;
@@ -91,6 +92,55 @@ public class XashActivity extends SDLActivity {
 
 		mSurface.getHolder().setFixedSize(mFixedW, mFixedH);
 		mSurface.requestLayout();
+	}
+
+	@Override
+	public boolean dispatchTouchEvent(MotionEvent event) {
+		if (mSurface != null && mFixedW > 0 && mFixedH > 0) {
+			float viewW = mSurface.getWidth();
+			float viewH = mSurface.getHeight();
+
+			if (viewW > 0 && viewH > 0 && (viewW != mFixedW || viewH != mFixedH)) {
+				float scaleX = (float) mFixedW / viewW;
+				float scaleY = (float) mFixedH / viewH;
+
+				int pointerCount = event.getPointerCount();
+				MotionEvent.PointerProperties[] props = new MotionEvent.PointerProperties[pointerCount];
+				MotionEvent.PointerCoords[] coords = new MotionEvent.PointerCoords[pointerCount];
+
+				for (int i = 0; i < pointerCount; i++) {
+					props[i] = new MotionEvent.PointerProperties();
+					event.getPointerProperties(i, props[i]);
+
+					coords[i] = new MotionEvent.PointerCoords();
+					event.getPointerCoords(i, coords[i]);
+					coords[i].x *= scaleX;
+					coords[i].y *= scaleY;
+				}
+
+				MotionEvent scaledEvent = MotionEvent.obtain(
+					event.getDownTime(),
+					event.getEventTime(),
+					event.getAction(),
+					pointerCount,
+					props,
+					coords,
+					event.getMetaState(),
+					event.getButtonState(),
+					event.getXPrecision(),
+					event.getYPrecision(),
+					event.getDeviceId(),
+					event.getEdgeFlags(),
+					event.getSource(),
+					event.getFlags()
+				);
+
+				boolean result = super.dispatchTouchEvent(scaledEvent);
+				scaledEvent.recycle();
+				return result;
+			}
+		}
+		return super.dispatchTouchEvent(event);
 	}
 
 	private float[] getWindowInsets() {
