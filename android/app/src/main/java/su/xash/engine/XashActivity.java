@@ -4,7 +4,6 @@ import android.annotation.SuppressLint;
 import android.content.pm.ActivityInfo;
 import android.content.res.AssetManager;
 import android.graphics.Matrix;
-import android.graphics.Rect;
 import android.os.Build;
 import android.os.Bundle;
 import android.provider.Settings.Secure;
@@ -30,11 +29,8 @@ public class XashActivity extends SDLActivity {
 
         setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            //getWindow().addFlags(WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES);
             getWindow().getAttributes().layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
         }
-
-        AndroidBug5497Workaround.assistActivity(this);
 
         mFixedW = getIntent().getIntExtra("fixedwidth", 800);
         mFixedH = getIntent().getIntExtra("fixedheight", 600);
