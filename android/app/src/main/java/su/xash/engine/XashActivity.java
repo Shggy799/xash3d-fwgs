@@ -25,7 +25,6 @@ import su.xash.engine.util.SoftKeyboardPan;
 
 import java.io.File;
 import java.util.Arrays;
-import java.util.List;
 
 public class XashActivity extends SDLActivity {
 	private boolean mUseVolumeKeys;
@@ -33,7 +32,6 @@ public class XashActivity extends SDLActivity {
 	private String mPackageName;
 	private static final String TAG = "XashActivity";
 
-	// FIXED-SIZE: buffer size the compositor stretches to the whole screen
 	private int mFixedW = 800;
 	private int mFixedH = 600;
 
@@ -43,43 +41,53 @@ public class XashActivity extends SDLActivity {
 
 		setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
 		if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-			//getWindow().addFlags(WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES);
 			getWindow().getAttributes().layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
 		}
 
 		SoftKeyboardPan.assistActivity(this);
 
-		// mSurface is null if SDL failed to start and shows its error dialog
-		if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && mSurface != null) {
-			mSurface.setOnApplyWindowInsetsListener((view, insets) -> {
-				updateWindowInsets(view, insets);
-				return insets;
-			});
-			mSurface.addOnLayoutChangeListener((view, l, t, r, b, ol, ot, or, ob) ->
-				updateWindowInsets(view, view.getRootWindowInsets()));
-			mSurface.requestApplyInsets();
-		}
-
-		// FIXED-SIZE
 		mFixedW = getIntent().getIntExtra("fixedwidth", 800);
 		mFixedH = getIntent().getIntExtra("fixedheight", 600);
-		if (mSurface != null && mFixedW > 0 && mFixedH > 0) {
-			try {
-				applyFixedSize();
-				installTouchScaling();
-			} catch (Throwable t) {
-				Log.e(TAG, "Failed to apply fixed surface size", t);
+
+		// mSurface is null if SDL failed to start and shows its error dialog
+		if (mSurface != null) {
+			if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+				mSurface.setOnApplyWindowInsetsListener((view, insets) -> {
+					updateWindowInsets(view, insets);
+					return insets;
+				});
+				mSurface.requestApplyInsets();
+			}
+
+			mSurface.addOnLayoutChangeListener((view, l, t, r, b, ol, ot, or, ob) -> {
+				if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+					updateWindowInsets(view, view.getRootWindowInsets());
+				}
+				if (mFixedW > 0 && mFixedH > 0) {
+					ViewGroup.LayoutParams lp = view.getLayoutParams();
+					if (lp != null && (lp.width != ViewGroup.LayoutParams.MATCH_PARENT || lp.height != ViewGroup.LayoutParams.MATCH_PARENT)) {
+						view.post(this::applyFixedSize);
+					}
+				}
+			});
+
+			if (mFixedW > 0 && mFixedH > 0) {
+				try {
+					applyFixedSize();
+					installTouchScaling();
+				} catch (Throwable t) {
+					Log.e(TAG, "Failed to apply fixed surface size", t);
+				}
 			}
 		}
 	}
 
-	// FIXED-SIZE: SurfaceView measures itself as the requested fixed size when its
-	// layout params are WRAP_CONTENT (SDL's default), which shrinks the view to the
-	// top-left corner. Force MATCH_PARENT so the view fills the screen and the
-	// compositor scales the fixed-size buffer up to it.
 	private void applyFixedSize() {
+		if (mSurface == null)
+			return;
+
 		ViewGroup.LayoutParams lp = mSurface.getLayoutParams();
-		if (lp != null) {
+		if (lp != null && (lp.width != ViewGroup.LayoutParams.MATCH_PARENT || lp.height != ViewGroup.LayoutParams.MATCH_PARENT)) {
 			lp.width = ViewGroup.LayoutParams.MATCH_PARENT;
 			lp.height = ViewGroup.LayoutParams.MATCH_PARENT;
 			mSurface.setLayoutParams(lp);
@@ -89,8 +97,6 @@ public class XashActivity extends SDLActivity {
 		mSurface.requestLayout();
 	}
 
-	// FIXED-SIZE: SDLSurface normalizes touches by its buffer size (now fixed),
-	// but Android reports touches in real view pixels, so rescale them first
 	@SuppressLint("ClickableViewAccessibility")
 	private void installTouchScaling() {
 		final View surface = mSurface;
@@ -132,26 +138,28 @@ public class XashActivity extends SDLActivity {
 		if (insets == null || surface.getWidth() <= 0 || surface.getHeight() <= 0)
 			return;
 
-		// Only the display cutout: system bars are hidden in immersive mode and reporting them while they're swiped in would shift the game's UI around.
+		// Only the display cutout: system bars are hidden in immersive mode and reporting them while they're swiped in would shift the whole layout.
+		int left = 0, top = 0, right = 0, bottom = 0;
 		DisplayCutout cutout = insets.getDisplayCutout();
-		float[] result = new float[4];
-
 		if (cutout != null) {
-			// Scale from real view pixels into the fixed-size buffer's coordinates
-			float sx = 1.0f;
-			float sy = 1.0f;
-			if (mFixedW > 0 && mFixedH > 0) {
-				sx = (float) mFixedW / surface.getWidth();
-				sy = (float) mFixedH / surface.getHeight();
-			}
-
-			result[0] = cutout.getSafeInsetLeft() * sx;
-			result[1] = cutout.getSafeInsetTop() * sy;
-			result[2] = cutout.getSafeInsetRight() * sx;
-			result[3] = cutout.getSafeInsetBottom() * sy;
+			left = cutout.getSafeInsetLeft();
+			top = cutout.getSafeInsetTop();
+			right = cutout.getSafeInsetRight();
+			bottom = cutout.getSafeInsetBottom();
 		}
+		float width = surface.getWidth(), height = surface.getHeight();
+		mWindowInsets = new float[] { left / width, top / height, right / width, bottom / height };
+	}
 
-		mWindowInsets = result;
+	@Override
+	public void onDestroy() {
+		super.onDestroy();
+
+		// Now that we don't exit from native code, we need to exit here, resetting
+		// application state (actually global variables that we don't cleanup on exit)
+		//
+		// When the issue with global variables will be resolved, remove that exit() call
+		System.exit(0);
 	}
 
 	@Override
@@ -159,88 +167,148 @@ public class XashActivity extends SDLActivity {
 		return new String[]{"SDL2", "xash"};
 	}
 
-	@Override
-	protected String getMainSharedObject() {
-		String libraryPath = getIntent().getStringExtra("enginelib");
-		if (libraryPath != null && !libraryPath.isEmpty())
-			return libraryPath;
-
-		return super.getMainSharedObject();
-	}
-
-	@Override
-	protected String[] getArguments() {
-		String argv = getIntent().getStringExtra("argv");
-		if (argv == null || argv.trim().isEmpty())
-			argv = "-dev 5 -log";
-
-		List<String> args = Arrays.asList(argv.trim().split("\\s+"));
-		return args.toArray(new String[0]);
-	}
-
-	@Override
-	protected void onStart() {
-		super.onStart();
-
-		mPackageName = getIntent().getStringExtra("package");
-		if (mPackageName == null)
-			mPackageName = getPackageName();
-	}
-
-	@Override
-	protected void onResume() {
-		super.onResume();
-
-		mUseVolumeKeys = Prefs.getBoolean(this, "use_volume_keys", false);
-		if (mSurface != null)
-			mSurface.requestApplyInsets();
-	}
-
-	@Override
-	public boolean onKeyDown(int keyCode, KeyEvent event) {
-		if (!mUseVolumeKeys && (keyCode == KeyEvent.KEYCODE_VOLUME_DOWN || keyCode == KeyEvent.KEYCODE_VOLUME_UP))
-			return false; // let the system adjust the volume
-
-		return super.onKeyDown(keyCode, event);
-	}
-
-	@Override
-	public boolean onKeyUp(int keyCode, KeyEvent event) {
-		if (!mUseVolumeKeys && (keyCode == KeyEvent.KEYCODE_VOLUME_DOWN || keyCode == KeyEvent.KEYCODE_VOLUME_UP))
-			return false;
-
-		return super.onKeyUp(keyCode, event);
-	}
-
-	@Override
-	protected void onDestroy() {
-		super.onDestroy();
-	}
-
-	// ---- Methods called from native code (JNI) ----
-
-	public String getCallingPackage2() {
-		return mPackageName;
-	}
-
-	public String getAndroidId() {
+	@SuppressLint("HardwareIds")
+	private String getAndroidID() {
 		return Secure.getString(getContentResolver(), Secure.ANDROID_ID);
 	}
 
-	public AssetManager getAssets2() {
-		return getAssets();
+	@SuppressLint("ApplySharedPref")
+	private void saveAndroidID(String id) {
+		getSharedPreferences("xash_preferences", MODE_PRIVATE).edit().putString("xash_id", id).commit();
 	}
 
-	public static void reportCrash(File dumpFile) {
-		try {
-			CrashReports.report(dumpFile);
-		} catch (Throwable t) {
-			Log.e(TAG, "Failed to report crash", t);
+	private String loadAndroidID() {
+		return getSharedPreferences("xash_preferences", MODE_PRIVATE).getString("xash_id", "");
+	}
+
+	@Override
+	public String getCallingPackage() {
+		if (mPackageName != null) {
+			return mPackageName;
 		}
+
+		return super.getCallingPackage();
 	}
 
-	public void restartWith(Intent intent) {
-		finish();
-		startActivity(intent);
+	private AssetManager getAssets(boolean isEngine) {
+		AssetManager am = null;
+
+		if (isEngine) {
+			am = getAssets();
+		} else {
+			try {
+				am = getPackageManager().getResourcesForApplication(getCallingPackage()).getAssets();
+			} catch (Exception e) {
+				Log.e(TAG, "Unable to load mod assets!");
+				e.printStackTrace();
+			}
+		}
+
+		return am;
 	}
-}
+
+	private String[] getAssetsList(boolean isEngine, String path) {
+		AssetManager am = getAssets(isEngine);
+
+		try {
+			return am.list(path);
+		} catch (Exception e) {
+			e.printStackTrace();
+		}
+
+		return new String[]{};
+	}
+
+	@Override
+	public boolean dispatchKeyEvent(KeyEvent event) {
+		if (SDLActivity.mBrokenLibraries) {
+			return false;
+		}
+
+		int keyCode = event.getKeyCode();
+		if (!mUseVolumeKeys) {
+			if (keyCode == KeyEvent.KEYCODE_VOLUME_DOWN || keyCode == KeyEvent.KEYCODE_VOLUME_UP || keyCode == KeyEvent.KEYCODE_CAMERA || keyCode == KeyEvent.KEYCODE_ZOOM_IN || keyCode == KeyEvent.KEYCODE_ZOOM_OUT) {
+				return false;
+			}
+		}
+
+		return getWindow().superDispatchKeyEvent(event);
+	}
+
+	private static void appendStringExtra(StringBuilder sb, Intent intent, String key) {
+		String value = intent.getStringExtra(key);
+		if (value != null)
+			sb.append("  ").append(key).append(" = ").append(value).append('\n');
+	}
+
+	// record intent info, so that it could be consumed later for crash reporting
+	private void recordLaunchInfo() {
+		// do not overwrite current launch info with pending crash log, shouldn't happen but might
+		File pendingCrash = new File(getFilesDir(), "crashes/" + CrashReports.STACKTRACE_NAME);
+		if (pendingCrash.exists() && pendingCrash.length() > 0)
+			return;
+
+		// write Android version, fingerprint, supported abis, etc
+		CrashReports.writeSystemInfo(this);
+
+		// now create intent info and pass it to crash reporting
+		Intent intent = getIntent();
+		if (intent == null)
+			return;
+		StringBuilder sb = new StringBuilder();
+		sb.append("Action: ").append(intent.getAction()).append('\n');
+		sb.append("Data: ").append(intent.getDataString()).append('\n');
+		sb.append("Calling package: ").append(getCallingPackage()).append('\n');
+		sb.append("Extras:\n");
+		// only write intent extras that we care about
+		appendStringExtra(sb, intent, "gamedir");
+		appendStringExtra(sb, intent, "gamelibdir");
+		appendStringExtra(sb, intent, "pakfile");
+		appendStringExtra(sb, intent, "basedir");
+		appendStringExtra(sb, intent, "package");
+		appendStringExtra(sb, intent, "argv");
+		sb.append("  usevolume = ").append(intent.getBooleanExtra("usevolume", false)).append('\n');
+		String[] env = intent.getStringArrayExtra("env");
+		if (env != null)
+			sb.append("  env = ").append(Arrays.toString(env)).append('\n');
+		CrashReports.writeIntentInfo(this, sb.toString());
+	}
+
+	// TODO: REMOVE LATER, temporary launchers support?
+	@Override
+	protected String[] getArguments() {
+		File crashDir = new File(getFilesDir(), "crashes");
+		crashDir.mkdirs();
+		nativeSetenv("XASH3D_CRASH_DIR", crashDir.getAbsolutePath());
+
+		recordLaunchInfo();
+
+		String gamedir = getIntent().getStringExtra("gamedir");
+		if (gamedir == null) gamedir = "valve";
+		nativeSetenv("XASH3D_GAME", gamedir);
+
+		String gamelibdir = getIntent().getStringExtra("gamelibdir");
+		if (gamelibdir != null) nativeSetenv("XASH3D_GAMELIBDIR", gamelibdir);
+
+		String rodir = System.getenv("XASH3D_RODIR");
+		if (rodir == null) {
+			// FIXME: we are using rodir as a supplier for downloaded game libraries
+			rodir = getFilesDir().getAbsolutePath() + "/gamelibs";
+			nativeSetenv("XASH3D_RODIR", rodir);
+		}
+		Log.i(TAG, "XASH3D_RODIR = " + rodir);
+
+		String pakfile = getIntent().getStringExtra("pakfile");
+		if (pakfile != null) nativeSetenv("XASH3D_EXTRAS_PAK2", pakfile);
+
+		// Not started from the library, use the location from settings
+		String basedir = getIntent().getStringExtra("basedir");
+		if (basedir == null) {
+			basedir = Prefs.getGamePath(this).getAbsolutePath();
+		}
+		nativeSetenv("XASH3D_BASEDIR", basedir);
+
+		mUseVolumeKeys = getIntent().getBooleanExtra("usevolume", false);
+		mPackageName = getIntent().getStringExtra("package");
+
+		String[] env = getIntent().getStringArrayExtra("env");
