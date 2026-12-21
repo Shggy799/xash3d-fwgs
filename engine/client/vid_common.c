@@ -48,6 +48,24 @@ void R_SaveVideoMode( int w, int h, int render_w, int render_h, qboolean maximiz
 		return;
 	}
 
+#if XASH_ANDROID
+	{
+		// the Java side pinned the surface buffer to this size and the
+		// compositor stretches it over the whole screen, so the engine
+		// must treat the window as exactly this size
+		const char *fw = getenv( "XASH3D_FIXED_WIDTH" );
+		const char *fh = getenv( "XASH3D_FIXED_HEIGHT" );
+		int fixed_w = fw ? Q_atoi( fw ) : 0;
+		int fixed_h = fh ? Q_atoi( fh ) : 0;
+
+		if( fixed_w > 0 && fixed_h > 0 )
+		{
+			w = render_w = fixed_w;
+			h = render_h = fixed_h;
+		}
+	}
+#endif // XASH_ANDROID
+
 	host.window_center_x = w / 2;
 	host.window_center_y = h / 2;
 
