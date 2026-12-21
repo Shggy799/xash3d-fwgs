@@ -49,7 +49,6 @@ public class XashActivity extends SDLActivity {
 		mFixedW = getIntent().getIntExtra("fixedwidth", 800);
 		mFixedH = getIntent().getIntExtra("fixedheight", 600);
 
-		// mSurface is null if SDL failed to start and shows its error dialog
 		if (mSurface != null) {
 			if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
 				mSurface.setOnApplyWindowInsetsListener((view, insets) -> {
@@ -126,7 +125,6 @@ public class XashActivity extends SDLActivity {
 		});
 	}
 
-	// JNI reads a snapshot; all View access stays on Android's UI thread.
 	private float[] getWindowInsets() {
 		return mWindowInsets;
 	}
@@ -138,7 +136,6 @@ public class XashActivity extends SDLActivity {
 		if (insets == null || surface.getWidth() <= 0 || surface.getHeight() <= 0)
 			return;
 
-		// Only the display cutout: system bars are hidden in immersive mode and reporting them while they're swiped in would shift the whole layout.
 		int left = 0, top = 0, right = 0, bottom = 0;
 		DisplayCutout cutout = insets.getDisplayCutout();
 		if (cutout != null) {
@@ -154,11 +151,6 @@ public class XashActivity extends SDLActivity {
 	@Override
 	public void onDestroy() {
 		super.onDestroy();
-
-		// Now that we don't exit from native code, we need to exit here, resetting
-		// application state (actually global variables that we don't cleanup on exit)
-		//
-		// When the issue with global variables will be resolved, remove that exit() call
 		System.exit(0);
 	}
 
@@ -186,13 +178,11 @@ public class XashActivity extends SDLActivity {
 		if (mPackageName != null) {
 			return mPackageName;
 		}
-
 		return super.getCallingPackage();
 	}
 
 	private AssetManager getAssets(boolean isEngine) {
 		AssetManager am = null;
-
 		if (isEngine) {
 			am = getAssets();
 		} else {
@@ -203,19 +193,16 @@ public class XashActivity extends SDLActivity {
 				e.printStackTrace();
 			}
 		}
-
 		return am;
 	}
 
 	private String[] getAssetsList(boolean isEngine, String path) {
 		AssetManager am = getAssets(isEngine);
-
 		try {
 			return am.list(path);
 		} catch (Exception e) {
 			e.printStackTrace();
 		}
-
 		return new String[]{};
 	}
 
@@ -224,14 +211,12 @@ public class XashActivity extends SDLActivity {
 		if (SDLActivity.mBrokenLibraries) {
 			return false;
 		}
-
 		int keyCode = event.getKeyCode();
 		if (!mUseVolumeKeys) {
 			if (keyCode == KeyEvent.KEYCODE_VOLUME_DOWN || keyCode == KeyEvent.KEYCODE_VOLUME_UP || keyCode == KeyEvent.KEYCODE_CAMERA || keyCode == KeyEvent.KEYCODE_ZOOM_IN || keyCode == KeyEvent.KEYCODE_ZOOM_OUT) {
 				return false;
 			}
 		}
-
 		return getWindow().superDispatchKeyEvent(event);
 	}
 
@@ -241,17 +226,13 @@ public class XashActivity extends SDLActivity {
 			sb.append("  ").append(key).append(" = ").append(value).append('\n');
 	}
 
-	// record intent info, so that it could be consumed later for crash reporting
 	private void recordLaunchInfo() {
-		// do not overwrite current launch info with pending crash log, shouldn't happen but might
 		File pendingCrash = new File(getFilesDir(), "crashes/" + CrashReports.STACKTRACE_NAME);
 		if (pendingCrash.exists() && pendingCrash.length() > 0)
 			return;
 
-		// write Android version, fingerprint, supported abis, etc
 		CrashReports.writeSystemInfo(this);
 
-		// now create intent info and pass it to crash reporting
 		Intent intent = getIntent();
 		if (intent == null)
 			return;
@@ -260,7 +241,6 @@ public class XashActivity extends SDLActivity {
 		sb.append("Data: ").append(intent.getDataString()).append('\n');
 		sb.append("Calling package: ").append(getCallingPackage()).append('\n');
 		sb.append("Extras:\n");
-		// only write intent extras that we care about
 		appendStringExtra(sb, intent, "gamedir");
 		appendStringExtra(sb, intent, "gamelibdir");
 		appendStringExtra(sb, intent, "pakfile");
@@ -274,7 +254,6 @@ public class XashActivity extends SDLActivity {
 		CrashReports.writeIntentInfo(this, sb.toString());
 	}
 
-	// TODO: REMOVE LATER, temporary launchers support?
 	@Override
 	protected String[] getArguments() {
 		File crashDir = new File(getFilesDir(), "crashes");
@@ -292,7 +271,6 @@ public class XashActivity extends SDLActivity {
 
 		String rodir = System.getenv("XASH3D_RODIR");
 		if (rodir == null) {
-			// FIXME: we are using rodir as a supplier for downloaded game libraries
 			rodir = getFilesDir().getAbsolutePath() + "/gamelibs";
 			nativeSetenv("XASH3D_RODIR", rodir);
 		}
@@ -301,7 +279,6 @@ public class XashActivity extends SDLActivity {
 		String pakfile = getIntent().getStringExtra("pakfile");
 		if (pakfile != null) nativeSetenv("XASH3D_EXTRAS_PAK2", pakfile);
 
-		// Not started from the library, use the location from settings
 		String basedir = getIntent().getStringExtra("basedir");
 		if (basedir == null) {
 			basedir = Prefs.getGamePath(this).getAbsolutePath();
@@ -312,3 +289,14 @@ public class XashActivity extends SDLActivity {
 		mPackageName = getIntent().getStringExtra("package");
 
 		String[] env = getIntent().getStringArrayExtra("env");
+		if (env != null) {
+			for (int i = 0; i < env.length; i += 2)
+				nativeSetenv(env[i], env[i + 1]);
+		}
+
+		String argv = getIntent().getStringExtra("argv");
+		if (argv == null) argv = "-console -log";
+
+		return argv.split(" ");
+	}
+}
