@@ -43,43 +43,53 @@ public class XashActivity extends SDLActivity {
 
 		setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
 		if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-			//getWindow().addFlags(WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES);
 			getWindow().getAttributes().layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
 		}
 
 		SoftKeyboardPan.assistActivity(this);
 
-		// mSurface is null if SDL failed to start and shows its error dialog
-		if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && mSurface != null) {
-			mSurface.setOnApplyWindowInsetsListener((view, insets) -> {
-				updateWindowInsets(view, insets);
-				return insets;
-			});
-			mSurface.addOnLayoutChangeListener((view, l, t, r, b, ol, ot, or, ob) ->
-				updateWindowInsets(view, view.getRootWindowInsets()));
-			mSurface.requestApplyInsets();
-		}
-
 		// FIXED-SIZE
 		mFixedW = getIntent().getIntExtra("fixedwidth", 800);
 		mFixedH = getIntent().getIntExtra("fixedheight", 600);
-		if (mSurface != null && mFixedW > 0 && mFixedH > 0) {
-			try {
-				applyFixedSize();
-				installTouchScaling();
-			} catch (Throwable t) {
-				Log.e(TAG, "Failed to apply fixed surface size", t);
+
+		if (mSurface != null) {
+			if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+				mSurface.setOnApplyWindowInsetsListener((view, insets) -> {
+					updateWindowInsets(view, insets);
+					return insets;
+				});
+				mSurface.requestApplyInsets();
+			}
+
+			mSurface.addOnLayoutChangeListener((view, l, t, r, b, ol, ot, or, ob) -> {
+				if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+					updateWindowInsets(view, view.getRootWindowInsets());
+				}
+				if (mFixedW > 0 && mFixedH > 0) {
+					ViewGroup.LayoutParams lp = view.getLayoutParams();
+					if (lp != null && (lp.width != ViewGroup.LayoutParams.MATCH_PARENT || lp.height != ViewGroup.LayoutParams.MATCH_PARENT)) {
+						view.post(this::applyFixedSize);
+					}
+				}
+			});
+
+			if (mFixedW > 0 && mFixedH > 0) {
+				try {
+					applyFixedSize();
+					installTouchScaling();
+				} catch (Throwable t) {
+					Log.e(TAG, "Failed to apply fixed surface size", t);
+				}
 			}
 		}
 	}
 
-	// FIXED-SIZE: SurfaceView measures itself as the requested fixed size when its
-	// layout params are WRAP_CONTENT (SDL's default), which shrinks the view to the
-	// top-left corner. Force MATCH_PARENT so the view fills the screen and the
-	// compositor scales the fixed-size buffer up to it.
 	private void applyFixedSize() {
+		if (mSurface == null)
+			return;
+
 		ViewGroup.LayoutParams lp = mSurface.getLayoutParams();
-		if (lp != null) {
+		if (lp != null && (lp.width != ViewGroup.LayoutParams.MATCH_PARENT || lp.height != ViewGroup.LayoutParams.MATCH_PARENT)) {
 			lp.width = ViewGroup.LayoutParams.MATCH_PARENT;
 			lp.height = ViewGroup.LayoutParams.MATCH_PARENT;
 			mSurface.setLayoutParams(lp);
@@ -89,8 +99,6 @@ public class XashActivity extends SDLActivity {
 		mSurface.requestLayout();
 	}
 
-	// FIXED-SIZE: SDLSurface normalizes touches by its buffer size (now fixed),
-	// but Android reports touches in real view pixels, so rescale them first
 	@SuppressLint("ClickableViewAccessibility")
 	private void installTouchScaling() {
 		final View surface = mSurface;
@@ -120,7 +128,6 @@ public class XashActivity extends SDLActivity {
 		});
 	}
 
-	// JNI reads a snapshot; all View access stays on Android's UI thread.
 	private float[] getWindowInsets() {
 		return mWindowInsets;
 	}
@@ -132,4 +139,117 @@ public class XashActivity extends SDLActivity {
 		if (insets == null || surface.getWidth() <= 0 || surface.getHeight() <= 0)
 			return;
 
-		// Only the display cutout: system bars are hidden in immersive mode and reporting them while they're swiped in would shif
+		DisplayCutout cutout = insets.getDisplayCutout();
+		float[] result = new float[4];
+
+		if (cutout != null) {
+			float sx = 1.0f;
+			float sy = 1.0f;
+			if (mFixedW > 0 && mFixedH > 0) {
+				sx = (float) mFixedW / surface.getWidth();
+				sy = (float) mFixedH / surface.getHeight();
+			}
+
+			result[0] = cutout.getSafeInsetLeft() * sx;
+			result[1] = cutout.getSafeInsetTop() * sy;
+			result[2] = cutout.getSafeInsetRight() * sx;
+			result[3] = cutout.getSafeInsetBottom() * sy;
+		}
+
+		mWindowInsets = result;
+	}
+
+	@Override
+	protected String[] getLibraries() {
+		return new String[]{"SDL2", "xash"};
+	}
+
+	@Override
+	protected String getMainSharedObject() {
+		String libraryPath = getIntent().getStringExtra("enginelib");
+		if (libraryPath != null && !libraryPath.isEmpty())
+			return libraryPath;
+
+		return super.getMainSharedObject();
+	}
+
+	@Override
+	protected String[] getArguments() {
+		String argv = getIntent().getStringExtra("argv");
+		if (argv == null || argv.trim().isEmpty())
+			argv = "-dev 5 -log";
+
+		List<String> args = Arrays.asList(argv.trim().split("\\s+"));
+		return args.toArray(new String[0]);
+	}
+
+	@Override
+	protected void onStart() {
+		super.onStart();
+
+		mPackageName = getIntent().getStringExtra("package");
+		if (mPackageName == null)
+			mPackageName = getPackageName();
+	}
+
+	@Override
+	protected void onResume() {
+		super.onResume();
+
+		mUseVolumeKeys = Prefs.getBoolean(this, "use_volume_keys", false);
+		if (mSurface != null) {
+			mSurface.requestApplyInsets();
+			if (mFixedW > 0 && mFixedH > 0) {
+				mSurface.post(this::applyFixedSize);
+			}
+		}
+	}
+
+	@Override
+	public boolean onKeyDown(int keyCode, KeyEvent event) {
+		if (!mUseVolumeKeys && (keyCode == KeyEvent.KEYCODE_VOLUME_DOWN || keyCode == KeyEvent.KEYCODE_VOLUME_UP))
+			return false;
+
+		return super.onKeyDown(keyCode, event);
+	}
+
+	@Override
+	public boolean onKeyUp(int keyCode, KeyEvent event) {
+		if (!mUseVolumeKeys && (keyCode == KeyEvent.KEYCODE_VOLUME_DOWN || keyCode == KeyEvent.KEYCODE_VOLUME_UP))
+			return false;
+
+		return super.onKeyUp(keyCode, event);
+	}
+
+	@Override
+	protected void onDestroy() {
+		super.onDestroy();
+	}
+
+	// ---- Methods called from native code (JNI) ----
+
+	public String getCallingPackage2() {
+		return mPackageName;
+	}
+
+	public String getAndroidId() {
+		return Secure.getString(getContentResolver(), Secure.ANDROID_ID);
+	}
+
+	public AssetManager getAssets2() {
+		return getAssets();
+	}
+
+	public static void reportCrash(File dumpFile) {
+		try {
+			CrashReports.report(dumpFile);
+		} catch (Throwable t) {
+			Log.e(TAG, "Failed to report crash", t);
+		}
+	}
+
+	public void restartWith(Intent intent) {
+		finish();
+		startActivity(intent);
+	}
+}
